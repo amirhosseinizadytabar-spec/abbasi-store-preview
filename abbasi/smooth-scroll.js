@@ -1,13 +1,13 @@
 'use strict';
 (() => {
   if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  // Touch devices & macOS trackpads already have native hardware momentum; enhance mouse-wheel on desktop smoothly
   const isTouch = 'ontouchstart' in window && navigator.maxTouchPoints > 0 && window.innerWidth <= 1024;
   if (isTouch) return;
 
   let currentY = window.scrollY;
   let targetY = window.scrollY;
   let rafId = null;
+  let lastTime = 0;
 
   function maxScroll() {
     return Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
@@ -28,15 +28,20 @@
     return false;
   }
 
-  function step() {
+  function step(now) {
+    const dt = lastTime ? Math.min(0.05, (now - lastTime) / 1000) : 0.016;
+    lastTime = now;
     const diff = targetY - currentY;
-    if (Math.abs(diff) < 0.45) {
+    if (Math.abs(diff) < 0.5) {
       currentY = targetY;
       window.scrollTo(0, currentY);
       rafId = null;
+      lastTime = 0;
       return;
     }
-    currentY += diff * 0.13;
+    // Frame-rate independent exponential smoothing (silky on 60Hz / 120Hz / 144Hz)
+    const ease = 1 - Math.exp(-11.5 * dt);
+    currentY += diff * ease;
     window.scrollTo(0, currentY);
     rafId = requestAnimationFrame(step);
   }
@@ -52,11 +57,18 @@
     let delta = e.deltaY;
     if (e.deltaMode === 1) delta *= 32;
     else if (e.deltaMode === 2) delta *= window.innerHeight;
-    targetY = Math.max(0, Math.min(maxScroll(), targetY + delta * 0.92));
-    if (!rafId) rafId = requestAnimationFrame(step);
+
+    // Instant zero-lag direction reversal
+    if ((delta < 0 && targetY > currentY) || (delta > 0 && targetY < currentY)) {
+      targetY = currentY;
+    }
+    targetY = Math.max(0, Math.min(maxScroll(), targetY + delta * 0.95));
+    if (!rafId) {
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(step);
+    }
   }, { passive: false });
 
-  // Keep synced when user drags native scrollbar, uses keyboard arrows/PageUp/Home, or clicks anchors
   window.addEventListener('scroll', () => {
     if (!rafId) {
       currentY = window.scrollY;
@@ -64,21 +76,12 @@
     }
   }, { passive: true });
 
-  window.addEventListener('keydown', () => {
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }, { passive: true });
+  const cancel = () => {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; lastTime = 0; }
+  };
+  window.addEventListener('keydown', cancel, { passive: true });
+  window.addEventListener('mousedown', cancel, { passive: true });
 
-  window.addEventListener('mousedown', () => {
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-  }, { passive: true });
-
-  // Smooth anchor jumps
   document.addEventListener('click', e => {
     const link = e.target.closest('a[href^="#"], a[href^="/#"]');
     if (!link) return;
@@ -89,6 +92,9 @@
     e.preventDefault();
     currentY = window.scrollY;
     targetY = Math.max(0, Math.min(maxScroll(), target.getBoundingClientRect().top + window.scrollY - 84));
-    if (!rafId) rafId = requestAnimationFrame(step);
+    if (!rafId) {
+      lastTime = performance.now();
+      rafId = requestAnimationFrame(step);
+    }
   });
 })();
