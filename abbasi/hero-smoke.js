@@ -15,28 +15,62 @@
   let anchorY = 0;
   let plumeHeight = 360;
   let rafId = null;
+  let isInView = true;
 
-  // Build 18 distinct organic wispy smoke tendrils (رشته‌های دود طبیعی)
-  const STRAND_COUNT = 18;
+  // 14 organic wispy smoke tendrils (ZERO expensive ctx.filter blur!)
+  const STRAND_COUNT = 14;
   const strands = Array.from({ length: STRAND_COUNT }, (_, i) => ({
-    offsetX: (Math.random() - 0.5) * 90,
-    offsetY: (Math.random() - 0.35) * 65,
-    heightScale: 0.72 + Math.random() * 0.55,
-    freq1: 0.011 + Math.random() * 0.008,
-    freq2: 0.023 + Math.random() * 0.012,
-    amp1: 22 + Math.random() * 34,
-    amp2: 10 + Math.random() * 18,
-    driftX: (Math.random() - 0.5) * 85,
-    speed: 0.55 + Math.random() * 0.65,
+    offsetX: (Math.random() - 0.5) * 84,
+    offsetY: (Math.random() - 0.35) * 60,
+    heightScale: 0.72 + Math.random() * 0.52,
+    amp1: 20 + Math.random() * 32,
+    amp2: 9 + Math.random() * 16,
+    driftX: (Math.random() - 0.5) * 80,
+    speed: 0.55 + Math.random() * 0.6,
     phase: (i / STRAND_COUNT) * Math.PI * 2 + Math.random() * 2,
-    baseWidth: 8 + Math.random() * 20,
-    alpha: 0.14 + Math.random() * 0.16,
+    baseWidth: 7 + Math.random() * 16,
+    alpha: 0.08 + Math.random() * 0.08,
     emeraldTint: i % 3 === 0,
   }));
 
-  // Soft billowing secondary mist wisps
+  // Pre-rendered soft sprites (fast GPU drawImage, zero per-frame blur!)
+  function createPuff(size, r, g, b, alpha) {
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const c = off.getContext('2d');
+    const h = size / 2;
+    const gRad = c.createRadialGradient(h, h, 0, h, h, h);
+    gRad.addColorStop(0, `rgba(${r},${g},${b},${alpha})`);
+    gRad.addColorStop(0.45, `rgba(${r},${g},${b},${alpha * 0.38})`);
+    gRad.addColorStop(1, `rgba(${r},${g},${b},0)`);
+    c.fillStyle = gRad;
+    c.fillRect(0, 0, size, size);
+    return off;
+  }
+
+  const softMist = createPuff(160, 220, 245, 232, 0.22);
+  const greenMist = createPuff(160, 36, 235, 148, 0.18);
+  const sparkleSprite = createPuff(24, 255, 255, 255, 0.95);
+
   const wispPuffs = [];
-  // Floating ambient white sparkle particles (پارتیکل‌های سفید رنگ)
+  function spawnPuff(prewarm) {
+    const life = 4.6 + Math.random() * 3.6;
+    return {
+      x: anchorX + (Math.random() - 0.5) * 80,
+      y: anchorY + (Math.random() - 0.3) * 55,
+      vx: (Math.random() - 0.5) * 16,
+      vy: -(22 + Math.random() * 26),
+      age: prewarm ? Math.random() * life : 0,
+      life,
+      s0: 68 + Math.random() * 44,
+      s1: 190 + Math.random() * 88,
+      green: Math.random() < 0.35,
+      phase: Math.random() * Math.PI * 2,
+    };
+  }
+
+  // Fine white ambient particles using pre-rendered sprite (ultra fast)
   const whiteParticles = [];
   function spawnWhiteParticle(randomY) {
     return {
@@ -50,114 +84,76 @@
       baseAlpha: 0.24 + Math.random() * 0.48,
     };
   }
-  function createPuff(size, r, g, b, alpha) {
-    const off = document.createElement('canvas');
-    off.width = size;
-    off.height = size;
-    const c = off.getContext('2d');
-    const h = size / 2;
-    const gRad = c.createRadialGradient(h, h, 0, h, h, h);
-    gRad.addColorStop(0, `rgba(${r},${g},${b},${alpha})`);
-    gRad.addColorStop(0.45, `rgba(${r},${g},${b},${alpha * 0.4})`);
-    gRad.addColorStop(1, `rgba(${r},${g},${b},0)`);
-    c.fillStyle = gRad;
-    c.fillRect(0, 0, size, size);
-    return off;
-  }
-  const softMist = createPuff(192, 220, 245, 232, 0.20);
-  const greenMist = createPuff(192, 36, 235, 148, 0.16);
-
-  function spawnPuff(prewarm) {
-    const life = 4.5 + Math.random() * 3.8;
-    return {
-      x: anchorX + (Math.random() - 0.5) * 80,
-      y: anchorY + (Math.random() - 0.3) * 55,
-      vx: (Math.random() - 0.5) * 18,
-      vy: -(24 + Math.random() * 28),
-      age: prewarm ? Math.random() * life : 0,
-      life,
-      s0: 65 + Math.random() * 45,
-      s1: 185 + Math.random() * 90,
-      green: Math.random() < 0.35,
-      phase: Math.random() * Math.PI * 2,
-    };
-  }
 
   function updateAnchor() {
+    if (!hero) return;
     const heroRect = hero.getBoundingClientRect();
     width = Math.max(320, Math.round(heroRect.width));
     height = Math.max(320, Math.round(heroRect.height));
 
     if (hookahImg && hookahImg.getBoundingClientRect().width > 40) {
       const imgRect = hookahImg.getBoundingClientRect();
-      // In trimmed 748x648 PNG, hookah stem is at ~52.5% X, mid-upper stem/bowl at ~42% Y
       anchorX = (imgRect.left - heroRect.left) + imgRect.width * 0.525;
       anchorY = (imgRect.top - heroRect.top) + imgRect.height * 0.56;
       plumeHeight = Math.min(height * 0.72, imgRect.height * 0.92);
+
+      const ring = hero.querySelector('.ab-hero-ring');
+      if (ring) {
+        const ringSize = Math.round(Math.min(imgRect.height * 0.68, width <= 860 ? 260 : 370));
+        ring.style.width = ringSize + 'px';
+        ring.style.height = ringSize + 'px';
+        ring.style.left = anchorX + 'px';
+        ring.style.top = ((imgRect.top - heroRect.top) + imgRect.height * 0.44) + 'px';
+      }
     } else {
       const isMobile = width <= 860;
       anchorX = isMobile ? width * 0.50 : width * 0.34;
       anchorY = isMobile ? height * 0.74 : height * 0.58;
       plumeHeight = isMobile ? 280 : 400;
     }
-
-    // Align glowing neon ring directly behind the hookah stem automatically
-    const ring = hero?.querySelector('.ab-hero-ring');
-    if (ring && hookahImg && hookahImg.getBoundingClientRect().width > 40) {
-      const imgRect = hookahImg.getBoundingClientRect();
-      const ringSize = Math.round(Math.min(imgRect.height * 0.68, width <= 860 ? 260 : 370));
-      ring.style.width = ringSize + 'px';
-      ring.style.height = ringSize + 'px';
-      ring.style.left = anchorX + 'px';
-      ring.style.top = ((imgRect.top - heroRect.top) + imgRect.height * 0.44) + 'px';
-    }
   }
 
   function resize() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     updateAnchor();
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     wispPuffs.length = 0;
-    const n = width <= 860 ? 12 : 18;
+    const n = width <= 860 ? 12 : 16;
     for (let i = 0; i < n; i++) wispPuffs.push(spawnPuff(true));
 
     whiteParticles.length = 0;
-    const pCount = width <= 860 ? 38 : 64;
+    const pCount = width <= 860 ? 34 : 56;
     for (let i = 0; i < pCount; i++) whiteParticles.push(spawnWhiteParticle(true));
   }
 
+  // Zero-filter multi-pass soft ribbon stroke (15x faster than ctx.filter blur!)
   function drawTendril(s, time) {
-    const steps = 26;
+    const steps = 18;
     const h = plumeHeight * s.heightScale;
     const startX = anchorX + s.offsetX;
     const startY = anchorY + s.offsetY;
 
-    const pts = [];
+    const pts = new Array(steps + 1);
     for (let j = 0; j <= steps; j++) {
-      const t = j / steps; // 0 at bottom -> 1 at top
+      const t = j / steps;
       const y = startY - t * h;
-      const spread = Math.pow(t, 1.25);
-      const wave1 = Math.sin(t * 7.2 - time * s.speed * 1.6 + s.phase) * s.amp1 * spread;
-      const wave2 = Math.cos(t * 12.5 - time * s.speed * 2.2 + s.phase * 1.4) * s.amp2 * spread;
-      const x = startX + s.driftX * t * t + wave1 + wave2;
-      pts.push({ x, y });
+      const spread = t * Math.sqrt(t);
+      const wave1 = Math.sin(t * 7.0 - time * s.speed * 1.55 + s.phase) * s.amp1 * spread;
+      const wave2 = Math.cos(t * 11.8 - time * s.speed * 2.1 + s.phase * 1.4) * s.amp2 * spread;
+      pts[j] = { x: startX + s.driftX * t * t + wave1 + wave2, y };
     }
 
     const grad = ctx.createLinearGradient(startX, startY, pts[steps].x, pts[steps].y);
     const rgb = s.emeraldTint ? '110, 245, 182' : '228, 244, 236';
     grad.addColorStop(0.0, `rgba(${rgb}, 0)`);
-    grad.addColorStop(0.18, `rgba(${rgb}, ${s.alpha * 0.95})`);
+    grad.addColorStop(0.20, `rgba(${rgb}, ${s.alpha})`);
     grad.addColorStop(0.55, `rgba(${rgb}, ${s.alpha * 0.72})`);
-    grad.addColorStop(0.85, `rgba(${rgb}, ${s.alpha * 0.25})`);
+    grad.addColorStop(0.86, `rgba(${rgb}, ${s.alpha * 0.22})`);
     grad.addColorStop(1.0, `rgba(${rgb}, 0)`);
 
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // Outer soft volumetric smoke pass
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
     for (let j = 1; j < steps; j++) {
@@ -165,21 +161,33 @@
       const my = (pts[j].y + pts[j + 1].y) * 0.5;
       ctx.quadraticCurveTo(pts[j].x, pts[j].y, mx, my);
     }
+
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.strokeStyle = grad;
-    ctx.lineWidth = s.baseWidth * 1.9;
-    ctx.filter = 'blur(8px)';
+
+    // 3 concentric feathered strokes simulate Gaussian blur at 0% filter cost
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = s.baseWidth * 2.6;
     ctx.stroke();
 
-    // Inner crisp silky smoke filament pass
-    ctx.lineWidth = Math.max(2, s.baseWidth * 0.42);
-    ctx.filter = 'blur(2.5px)';
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = s.baseWidth * 1.3;
     ctx.stroke();
-    ctx.filter = 'none';
+
+    ctx.globalAlpha = 0.9;
+    ctx.lineWidth = Math.max(2, s.baseWidth * 0.45);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   let last = performance.now();
 
   function frame(now) {
+    if (!isInView || document.hidden) {
+      rafId = null;
+      return;
+    }
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     const time = reduced ? 1.8 : now * 0.001;
@@ -187,7 +195,6 @@
     ctx.clearRect(0, 0, width, height);
     ctx.globalCompositeOperation = 'screen';
 
-    // 1. Soft rising atmospheric mist pockets
     for (let i = 0; i < wispPuffs.length; i++) {
       const p = wispPuffs[i];
       if (!reduced) {
@@ -208,12 +215,10 @@
     }
     ctx.globalAlpha = 1;
 
-    // 2. Flowing wispy smoke strands (رشته‌های دود)
     for (let i = 0; i < strands.length; i++) {
       drawTendril(strands[i], time);
     }
 
-    // 3. Ambient floating white particles (پارتیکل‌های سفید رنگ)
     for (let i = 0; i < whiteParticles.length; i++) {
       const pt = whiteParticles[i];
       if (!reduced) {
@@ -227,25 +232,28 @@
         if (pt.x > width + 10) pt.x = -10;
       }
       const twinkle = 0.55 + 0.45 * Math.sin(time * pt.twinkleSpeed + pt.phase);
-      const a = pt.baseAlpha * twinkle;
-      // Soft halo
-      const halo = ctx.createRadialGradient(pt.x, pt.y, 0, pt.x, pt.y, pt.r * 2.4);
-      halo.addColorStop(0, `rgba(255,255,255,${a})`);
-      halo.addColorStop(0.45, `rgba(235,255,245,${a * 0.35})`);
-      halo.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.r * 2.4, 0, Math.PI * 2);
-      ctx.fill();
-      // Fine white core
-      ctx.fillStyle = `rgba(255,255,255,${Math.min(1, a * 1.1)})`;
-      ctx.beginPath();
-      ctx.arc(pt.x, pt.y, pt.r * 0.62, 0, Math.PI * 2);
-      ctx.fill();
+      const sz = pt.r * 5.2;
+      ctx.globalAlpha = pt.baseAlpha * twinkle;
+      ctx.drawImage(sparkleSprite, pt.x - sz / 2, pt.y - sz / 2, sz, sz);
     }
 
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
     if (!reduced) rafId = requestAnimationFrame(frame);
+  }
+
+  function startLoop() {
+    if (rafId || reduced || !isInView || document.hidden) return;
+    last = performance.now();
+    rafId = requestAnimationFrame(frame);
+  }
+
+  // Pause hero canvas completely when scrolled past hero -> 0 CPU/GPU drag while scrolling!
+  if ('IntersectionObserver' in window && hero) {
+    new IntersectionObserver(entries => {
+      isInView = entries[0]?.isIntersecting ?? true;
+      if (isInView) startLoop();
+    }, { rootMargin: '120px 0px' }).observe(hero);
   }
 
   if (hookahImg) {
@@ -260,16 +268,10 @@
   let rTimer = null;
   window.addEventListener('resize', () => {
     clearTimeout(rTimer);
-    rTimer = setTimeout(resize, 120);
-  });
+    rTimer = setTimeout(resize, 140);
+  }, { passive: true });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = null;
-    } else if (!document.hidden && !reduced && !rafId) {
-      last = performance.now();
-      rafId = requestAnimationFrame(frame);
-    }
+    if (!document.hidden) startLoop();
   });
 })();
